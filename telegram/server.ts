@@ -514,6 +514,16 @@ function newDecisionId(): string {
 function sanitizeText(s: unknown, max: number): string {
   return String(s ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
 }
+// 選項可能是字串，或 agent 傳成 {label/text/title/name,…} 物件；取出顯示字串。
+// 不接受就【明確報錯】，不要讓物件被 String() 靜默成「[object Object]」送到按鈕上（dayday 2026-12-11 踩到）。
+function optLabel(o: unknown): string {
+  if (typeof o === 'string') return o
+  if (o && typeof o === 'object') {
+    const v = (o as any).label ?? (o as any).text ?? (o as any).title ?? (o as any).name
+    if (typeof v === 'string') return v
+  }
+  throw new Error(`每個 option 要嘛是字串、要嘛是帶 label/text 的物件；收到不合法的：${JSON.stringify(o)}`)
+}
 // per-session rate-limit（這 plugin = 單一 agent）：60s 內最多 N 次 ask_decision，別洗使用者
 const decisionAsks: number[] = []
 const DECISION_WINDOW_MS = 60_000, DECISION_MAX_PER_WINDOW = 5
@@ -526,7 +536,7 @@ function decisionRateOk(): boolean {
 async function handleAskDecision(args: Record<string, unknown>) {
   const question = sanitizeText(args.question, 300)
   const rawOpts = Array.isArray(args.options) ? args.options : []
-  const options = rawOpts.map((o: unknown) => sanitizeText(o, 60)).filter(Boolean).slice(0, 6)
+  const options = rawOpts.map((o: unknown) => sanitizeText(optLabel(o), 60)).filter(Boolean).slice(0, 6)
   if (!question) throw new Error('question required')
   if (options.length < 2) throw new Error('need ≥2 options')
   if (!decisionRateOk()) throw new Error(`rate limit: 每 60s 最多 ${DECISION_MAX_PER_WINDOW} 次決策請求（避免洗使用者）`)
@@ -716,7 +726,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
         type: 'object',
         properties: {
           question: { type: 'string', description: '要使用者決定的問題（清楚、單一）。' },
-          options: { type: 'array', items: { type: 'string' }, description: '選項清單（2–6 個、互斥、簡短）。' },
+          options: { type: 'array', items: { type: 'string' }, description: '選項清單（2–6 個、互斥、簡短）。每項是字串；若傳物件會取其 label/text/title/name 當按鈕字，取不到會報錯（不會靜默變成 [object Object]）。' },
           chat_id: { type: 'string', description: '可選；預設發給所有 allowlisted DM。指定的話必須在 allowlist。' },
         },
         required: ['question', 'options'],
